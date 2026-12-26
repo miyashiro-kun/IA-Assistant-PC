@@ -1,0 +1,13 @@
+[package]
+name = "ia-assistant"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = "0.32"
+egui_commonmark = "0.21"
+rfd = "0.15"
+ureq = { version = "2", features = ["json"] }
+serde_json = "1"
+zip = "2"
+boa_engine = "0.20"
