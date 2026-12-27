@@ -2,7 +2,7 @@ use boa_engine::{Context, Source};
 use serde_json::{json, Value};
 use std::{fs, io::Read, path::Path};
 
-pub fn spec() -> Value {
+pub fn spec(js: bool) -> Value {
     let f = |name: &str, desc: &str, arg: &str| {
         let mut props = json!({});
         if !arg.is_empty() {
@@ -11,11 +11,14 @@ pub fn spec() -> Value {
         json!({"type": "function", "function": {"name": name, "description": desc,
             "parameters": {"type": "object", "properties": props}}})
     };
-    json!([
-        f("run_js", "Run JavaScript, returns the last value", "code"),
+    let mut list = vec![
         f("list_files", "List uploaded files", ""),
         f("read_file", "Read an uploaded file", "path"),
-    ])
+    ];
+    if js {
+        list.push(f("run_js", "Run JavaScript, returns the last value", "code"));
+    }
+    Value::Array(list)
 }
 
 pub fn run(name: &str, args: &Value, ws: &Path) -> String {
@@ -61,6 +64,23 @@ pub fn run(name: &str, args: &Value, ws: &Path) -> String {
 
 pub fn import(file: &Path, ws: &Path) -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all(ws)?;
+    let ext = file.extension().unwrap_or_default().to_ascii_lowercase();
+    if ext == "pdf" {
+        return Err("PDF belum didukung di versi PC".into());
+    }
+    if ext == "docx" {
+        let mut xml = String::new();
+        let mut doc = zip::ZipArchive::new(fs::File::open(file)?)?;
+        doc.by_name("word/document.xml")?.take(5_000_000).read_to_string(&mut xml)?;
+        let mut text = String::new();
+        for piece in xml.replace("</w:p>", "\n</w:p>").split('<') {
+            text.push_str(piece.split_once('>').map_or("", |p| p.1));
+        }
+        let name = file.file_stem().ok_or("nama file kosong")?.to_string_lossy();
+        let text = text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
+        fs::write(ws.join(format!("{name}.txt")), text)?;
+        return Ok(());
+    }
     if file.extension().is_none_or(|e| !e.eq_ignore_ascii_case("zip")) {
         fs::copy(file, ws.join(file.file_name().ok_or("nama file kosong")?))?;
         return Ok(());
@@ -87,5 +107,23 @@ pub fn import(file: &Path, ws: &Path) -> Result<(), Box<dyn std::error::Error>> 
         fs::create_dir_all(out.parent().ok_or("path")?)?;
         fs::write(out, data)?;
     }
+    Ok(())
+}
+
+pub fn export(ws: &Path, dest: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut zip = zip::ZipWriter::new(fs::File::create(dest)?);
+    let mut stack = vec![ws.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in fs::read_dir(d)? {
+            let p = e?.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                zip.start_file(p.strip_prefix(ws)?.to_string_lossy().replace('\\', "/"), zip::write::SimpleFileOptions::default())?;
+                std::io::copy(&mut fs::File::open(&p)?, &mut zip)?;
+            }
+        }
+    }
+    zip.finish()?;
     Ok(())
 }
